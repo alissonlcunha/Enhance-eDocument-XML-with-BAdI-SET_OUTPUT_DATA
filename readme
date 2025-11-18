@@ -1,0 +1,174 @@
+How to Enhance Your SAP eDocument XML with BAdI SET_OUTPUT_DATA
+
+
+Mastering SAP DRC: Enriching eDocuments with FI & SD Data Using SET_OUTPUT_DATA
+
+When implementing SAP Digital Compliance (DRC) for eInvoicing, one recurring challenge is making sure your eDocument XML includes all the required fields for legal compliance and customer-specific needs.
+
+In Mexico (CFDI 4.0) and other LATAM countries, standard SAP data often falls short.
+
+That’s where BAdI IF_EDOC_ADAPTOR~SET_OUTPUT_DATA becomes your best friend for dynamic enrichment of XML and PDFs.
+
+In this guide, you’ll learn how to:
+— Merge SD and FI data in SET_OUTPUT_DATA
+— Dynamically populate Addenda and Comercio Exterior
+— Keep logic flexible without creating unnecessary Z-tables
+
+— -
+
+1. Why SET_OUTPUT_DATA Is a Game-Changer
+The SET_OUTPUT_DATA method runs after SAP generates the standard XML, but before it’s sent to the PAC.
+
+Enhancing it gives you full control to:
+— Merge Billing (SD) and Accounting (FI) data into a single XML
+— Populate Addenda fields required by your customers
+— Fill Número de Pedimento or Comercio Exterior automatically
+— Enrich PDFs with addresses, tax IDs, and legal names
+
+— -
+
+2. Accessing FI and SD Source Data
+
+Inside SET_OUTPUT_DATA, the method io_source->get_data gives you the source structure, which can be:
+— SD Invoice (Billing) → VBELN, customer, materials
+— FI Document (Accounting) → BKPF, company code, tax info
+
+Pro Tip: Treat each source type separately for cleaner code.
+
+```
+METHOD if_edoc_adaptor~set_output_data.
+
+DATA: ls_sd_data TYPE edoc_src_data_sd_invoice,
+ls_fi_data TYPE edoc_src_data_fi_invoice.
+
+IF io_source IS BOUND.
+CASE io_source->get_source_type( ).
+WHEN ‘SD’. “ Billing Document
+io_source->get_data( IMPORTING es_data = ls_sd_data ).
+PERFORM fill_from_sd USING ls_sd_data CHANGING cs_output_data.
+
+WHEN ‘FI’. “ Accounting Document
+io_source->get_data( IMPORTING es_data = ls_fi_data ).
+PERFORM fill_from_fi USING ls_fi_data CHANGING cs_output_data.
+ENDCASE.
+ENDIF.
+
+ENDMETHOD.
+```
+
+Benefit: Modular logic for SD vs FI → easier maintenance.
+
+— -
+
+3. Populating the Addenda (Customer + Company Data)
+
+Scenario: Your XML/PDF must include a customer-specific Addenda.
+
+Here’s an example using SD customer address:
+
+```
+FORM fill_from_sd USING is_sd TYPE edoc_src_data_sd_invoice
+CHANGING cs_output TYPE edo_mx_cfdsubmit_request_type4.
+
+DATA: lwa_addr_sel TYPE addr1_sel,
+lwa_address TYPE addr1_val.
+
+“ Retrieve Customer Address
+lwa_addr_sel-addrnumber = is_sd-kunnr.
+CALL FUNCTION ‘ADDR_GET’
+EXPORTING address_selection = lwa_addr_sel
+IMPORTING address_value = lwa_address.
+
+“ Populate Addenda fields
+cs_output-addenda-name = lwa_address-name1.
+cs_output-addenda-street = lwa_address-street.
+cs_output-addenda-city = lwa_address-city1.
+
+ENDFORM.
+```
+
+For FI-side enrichment (company legal data):
+
+```
+FORM fill_from_fi USING is_fi TYPE edoc_src_data_fi_invoice
+CHANGING cs_output TYPE edo_mx_cfdsubmit_request_type4.
+
+SELECT SINGLE name1 stceg
+INTO (cs_output-addenda-companyname, cs_output-addenda-taxid)
+FROM t001
+WHERE bukrs = is_fi-bukrs.
+
+ENDFORM.
+```
+
+Result: Your CFDI XML and PDFs now include both company and customer info without extra Z-tables.
+
+— -
+
+4. Comercio Exterior & Número Pedimento
+
+For export/import invoices, CFDI requires Comercio Exterior details.
+A flexible approach: use Sales Order Texts with generic IDs.
+
+— Z001 → Header-level text
+— Z002 → Item-level text
+
+```
+METHOD fill_comercio_exterior.
+
+DATA: lt_lines TYPE TABLE OF tline,
+ls_line TYPE tline,
+lv_name TYPE thead-tdname.
+
+“ Build the Text Name (VBELN + POSNR)
+lv_name = iv_vbeln && iv_posnr.
+
+“ Read Header Comercio Exterior (Z001)
+CALL FUNCTION ‘READ_TEXT’
+EXPORTING
+id = ‘Z001’
+name = lv_name
+object = ‘VBBK’
+TABLES
+lines = lt_lines
+EXCEPTIONS
+OTHERS = 1.
+
+LOOP AT lt_lines INTO ls_line.
+SPLIT ls_line-tdline AT ‘=’ INTO DATA(lv_key) DATA(lv_value).
+
+CASE lv_key.
+WHEN ‘NUMERO_PEDIMENTO’.
+cs_output_data-comercioext-pedimento = lv_value.
+WHEN ‘NUMERO_EXPORTADOR_CONFIABLE’.
+cs_output_data-comercioext-numexportconf = lv_value.
+“ Extend with additional keys as needed
+ENDCASE.
+ENDLOOP.
+
+ENDMETHOD.
+```
+
+Why this works:
+— Users maintain Key=Value texts → no new tables needed
+— Supports Header & Item levels
+— Easy to extend for new keys
+
+— -
+
+5. Key Takeaways
+— SET_OUTPUT_DATA is your bridge between standard SAP XML and local compliance
+— Combine FI + SD data for complete CFDI coverage
+— Use generic texts (Z001/Z002) for flexible, user-driven maintenance
+— Modularize SD vs FI logic for cleaner, future-proof code
+
+— -
+
+6. Final Thoughts
+A well-structured SET_OUTPUT_DATA strategy can:
+— Reduce CFDI rejections
+— Simplify export/import compliance
+— Minimize manual Addenda and Pedimento work
+
+Have you implemented multi-source enrichment in SAP DRC?
+Share your lessons learned — the SAP community grows stronger with real project stories.
